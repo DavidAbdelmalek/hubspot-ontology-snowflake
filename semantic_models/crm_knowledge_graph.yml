@@ -1,0 +1,151 @@
+name: crm_knowledge_graph
+description: >
+  CRM concrete (knowledge-graph) semantic model. Type-specific views over the
+  node/edge graph: Contact, TeamMember, Account, Deal and their relations. Use
+  for type-specific analytics (e.g. deals per owner, ARR by industry). For
+  cross-type "any person/company" questions, use the crm_ontology model instead.
+
+tables:
+  - name: V_CONTACT
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_CONTACT}
+    description: External people (HubSpot contacts).
+    dimensions:
+      - {name: CONTACT_ID, expr: CONTACT_ID, data_type: STRING, synonyms: [id]}
+      - {name: FULL_NAME, expr: FULL_NAME, data_type: STRING, synonyms: [name, contact_name]}
+      - {name: EMAIL, expr: EMAIL, data_type: STRING}
+      - {name: LIFECYCLE_STAGE, expr: LIFECYCLE_STAGE, data_type: STRING, synonyms: [stage]}
+      - {name: LEAD_SOURCE, expr: LEAD_SOURCE, data_type: STRING, synonyms: [source]}
+      - {name: JOB_TITLE, expr: JOB_TITLE, data_type: STRING, synonyms: [title]}
+    primary_key: {columns: [CONTACT_ID]}
+
+  - name: V_TEAMMEMBER
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_TEAMMEMBER}
+    description: Internal owners/reps (HubSpot owners).
+    dimensions:
+      - {name: TEAMMEMBER_ID, expr: TEAMMEMBER_ID, data_type: STRING, synonyms: [id, owner_id]}
+      - {name: FULL_NAME, expr: FULL_NAME, data_type: STRING, synonyms: [name, owner_name, rep]}
+      - {name: EMAIL, expr: EMAIL, data_type: STRING}
+      - {name: IS_ACTIVE, expr: IS_ACTIVE, data_type: BOOLEAN}
+    primary_key: {columns: [TEAMMEMBER_ID]}
+
+  - name: V_ACCOUNT
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_ACCOUNT}
+    description: Companies / accounts.
+    dimensions:
+      - {name: ACCOUNT_ID, expr: ACCOUNT_ID, data_type: STRING, synonyms: [id, company_id]}
+      - {name: COMPANY_NAME, expr: COMPANY_NAME, data_type: STRING, synonyms: [name, account_name]}
+      - {name: INDUSTRY, expr: INDUSTRY, data_type: STRING}
+      - {name: REGION, expr: REGION, data_type: STRING, synonyms: [country]}
+      - {name: TIER, expr: TIER, data_type: STRING, synonyms: [segment]}
+    facts:
+      - {name: ARR, expr: ARR, data_type: NUMBER, synonyms: [annual_revenue, revenue]}
+    primary_key: {columns: [ACCOUNT_ID]}
+
+  - name: V_DEAL
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_DEAL}
+    description: Deals / opportunities.
+    dimensions:
+      - {name: DEAL_ID, expr: DEAL_ID, data_type: STRING, synonyms: [id]}
+      - {name: DEAL_NAME, expr: DEAL_NAME, data_type: STRING, synonyms: [name]}
+      - {name: STAGE_ID, expr: STAGE_ID, data_type: STRING, synonyms: [stage, pipeline_stage]}
+      - {name: DEAL_TYPE, expr: DEAL_TYPE, data_type: STRING}
+      - {name: IS_CLOSED, expr: IS_CLOSED, data_type: BOOLEAN}
+    facts:
+      - {name: AMOUNT, expr: AMOUNT, data_type: NUMBER, synonyms: [deal_value, value]}
+    primary_key: {columns: [DEAL_ID]}
+
+  - name: V_BELONGS_TO
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_BELONGS_TO}
+    description: Contact -> Account.
+    dimensions:
+      - {name: CONTACT_ID, expr: CONTACT_ID, data_type: STRING}
+      - {name: ACCOUNT_ID, expr: ACCOUNT_ID, data_type: STRING}
+  - name: V_MANAGES
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_MANAGES}
+    description: TeamMember -> Account (assigned owner).
+    dimensions:
+      - {name: TEAMMEMBER_ID, expr: TEAMMEMBER_ID, data_type: STRING}
+      - {name: ACCOUNT_ID, expr: ACCOUNT_ID, data_type: STRING}
+  - name: V_INVOLVED_IN
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_INVOLVED_IN}
+    description: Contact -> Deal.
+    dimensions:
+      - {name: CONTACT_ID, expr: CONTACT_ID, data_type: STRING}
+      - {name: DEAL_ID, expr: DEAL_ID, data_type: STRING}
+  - name: V_OWNS
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_OWNS}
+    description: TeamMember -> Deal.
+    dimensions:
+      - {name: TEAMMEMBER_ID, expr: TEAMMEMBER_ID, data_type: STRING}
+      - {name: DEAL_ID, expr: DEAL_ID, data_type: STRING}
+  - name: V_CONCERNS
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_CONCERNS}
+    description: Account -> Deal.
+    dimensions:
+      - {name: ACCOUNT_ID, expr: ACCOUNT_ID, data_type: STRING}
+      - {name: DEAL_ID, expr: DEAL_ID, data_type: STRING}
+
+relationships:
+  - name: belongs_to_contact
+    left_table: V_BELONGS_TO
+    right_table: V_CONTACT
+    relationship_columns: [{left_column: CONTACT_ID, right_column: CONTACT_ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: belongs_to_account
+    left_table: V_BELONGS_TO
+    right_table: V_ACCOUNT
+    relationship_columns: [{left_column: ACCOUNT_ID, right_column: ACCOUNT_ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: manages_account
+    left_table: V_MANAGES
+    right_table: V_ACCOUNT
+    relationship_columns: [{left_column: ACCOUNT_ID, right_column: ACCOUNT_ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: owns_deal
+    left_table: V_OWNS
+    right_table: V_DEAL
+    relationship_columns: [{left_column: DEAL_ID, right_column: DEAL_ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: concerns_deal
+    left_table: V_CONCERNS
+    right_table: V_DEAL
+    relationship_columns: [{left_column: DEAL_ID, right_column: DEAL_ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: concerns_account
+    left_table: V_CONCERNS
+    right_table: V_ACCOUNT
+    relationship_columns: [{left_column: ACCOUNT_ID, right_column: ACCOUNT_ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+
+metrics:
+  - {name: contact_count, expr: COUNT(DISTINCT CONTACT_ID), data_type: NUMBER, synonyms: [number_of_contacts]}
+  - {name: deal_count, expr: COUNT(DISTINCT DEAL_ID), data_type: NUMBER, synonyms: [number_of_deals]}
+  - {name: total_arr, expr: SUM(ARR), data_type: NUMBER, synonyms: [total_revenue]}
+  - {name: total_deal_amount, expr: SUM(AMOUNT), data_type: NUMBER, synonyms: [pipeline_value]}
+
+verified_queries:
+  - name: deals_per_owner
+    question: How many deals does each owner own?
+    sql: |
+      SELECT t.FULL_NAME, COUNT(*) AS deals
+      FROM ONTOLOGY_DB.CRM_KG.V_OWNS o
+      JOIN ONTOLOGY_DB.CRM_KG.V_TEAMMEMBER t ON t.TEAMMEMBER_ID = o.TEAMMEMBER_ID
+      GROUP BY t.FULL_NAME ORDER BY deals DESC LIMIT 10;
+  - name: arr_by_industry
+    question: What is total ARR by industry?
+    sql: |
+      SELECT INDUSTRY, SUM(ARR) AS total_arr
+      FROM ONTOLOGY_DB.CRM_KG.V_ACCOUNT
+      GROUP BY INDUSTRY ORDER BY total_arr DESC;
+
+custom_instructions: >
+  Type-specific model. Join relation views to entity views by the matching id
+  column. For questions spanning multiple person types ("all people…") prefer the
+  crm_ontology model. Relation views carry only the two id columns plus weight and
+  temporal fields.

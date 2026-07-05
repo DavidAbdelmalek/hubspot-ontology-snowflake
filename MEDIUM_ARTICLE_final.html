@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<!--
+  Medium-ready article. HOW TO USE:
+  1. Open this file in a browser.
+  2. Select all (Ctrl+A), copy (Ctrl+C).
+  3. Paste into a fresh Medium story. Medium preserves headings, code blocks,
+     the table, lists, bold/italic from rendered HTML (it does NOT parse raw
+     Markdown, which is what caused the residue in the old draft).
+  4. Drop your 3 images at the [IMAGE] placeholders (diagram + 2 screenshots).
+     Delete the placeholder lines after.
+-->
+<html>
+<head><meta charset="utf-8"><title>Ontology vs a plain semantic layer: testing AI agents on HubSpot in Snowflake</title></head>
+<body>
+
+<h1>Ontology vs a plain semantic layer: testing AI agents on HubSpot in Snowflake</h1>
+
+<h3>I built two AI agents over the same CRM, one on an ontology and one on a plain typed layer, and scored which one got the connected-people question right.</h3>
+
+<p>Spoiler: it wasn&rsquo;t the queries that surprised me. It was watching one agent get the same question wrong three different ways while the other never missed.</p>
+
+<p>Over the weekend I read Snowflake&rsquo;s <a href="https://medium.com/snowflake/ontology-on-snowflake-part-1-overview-and-data-model-9e8eeaac7363">Ontology on Snowflake</a> series by Tianxia Jia and found it really interesting. It describes a node-and-edge model where the business meaning sits in metadata, and the query layer gets generated from that metadata instead of being hand-written.</p>
+
+<p>Graphs aren&rsquo;t new to me. My master&rsquo;s thesis was a reinforcement-learning scheduler for cancer patients, built on a graph neural network. So I had modeled real problems as graphs before. What I had never done was use a graph as the data model itself, with an ontology on top. That gap made me curious, so I wanted to try it myself.</p>
+
+<p>Rather than using a toy dataset, I wanted to test the concept on something real: our own HubSpot CRM data, which already resides in Snowflake.</p>
+
+<p>If you haven&rsquo;t worked with HubSpot, the simplified picture is that it manages a handful of core record types and the relationships between them:</p>
+
+<ul>
+  <li>Contacts are the people.</li>
+  <li>Companies are the organizations they work for.</li>
+  <li>Deals represent potential sales opportunities.</li>
+  <li>Owners are the colleagues responsible for records.</li>
+</ul>
+
+<p>A single person can link to a company, a deal, or many deals at once. Everything connects to everything. So each new record type turns a simple question into another query to rewrite.</p>
+
+<p><img src="images/00_hubspot_records.png" alt="How HubSpot records connect" style="max-width:100%"></p>
+<p><em>How the core HubSpot records connect. (File: images/00_hubspot_records.png)</em></p>
+
+<p>There was one more thing the articles didn&rsquo;t answer, and it&rsquo;s the part I cared about most. If you put an AI agent on top, does the ontology actually help it, or does a plain semantic layer do just as well? So I built both and compared them on the same data.</p>
+
+<p>Here&rsquo;s the plan for the rest of this article:</p>
+<ul>
+  <li>The idea: querying concepts instead of tables.</li>
+  <li>How I built the ontology on our HubSpot data in Snowflake.</li>
+  <li>The comparison: does an ontology actually help an AI agent, or is a plain semantic layer enough?</li>
+</ul>
+
+<h2>1. The idea</h2>
+
+<p>Normally, the table you query and the thing you want are the same. Want people? Query the <code>contacts</code> table. Want colleagues? Query the <code>owners</code> table. That works fine until one idea, like &ldquo;a person,&rdquo; is split across two tables. Now a simple question, &ldquo;who is connected to this account?&rdquo;, becomes a join you have to remember to write, and rewrite every time a new kind of person shows up.</p>
+
+<p>An ontology breaks the link between the question and the tables. You query an <em>idea</em>, not a table. &ldquo;Person&rdquo; is the idea. Underneath, the model already knows that a Person is a Contact <em>or</em> a TeamMember, and it joins the two tables for you. You ask &ldquo;who works for this company?&rdquo; once. Add a third kind of person next year and you change the model in one place, not the question. Say HubSpot adds &ldquo;Partner&rdquo; contacts next year. You teach the model that a Partner is also a Person, once. Every question that already asks &ldquo;who works for this company&rdquo; just starts including partners too&mdash;nobody has to go rewrite it.</p>
+
+<p>So here is a concrete before-and-after. <strong>Before:</strong> &ldquo;give me everyone at this account&rdquo; means querying <code>contacts</code>, then <code>owners</code>, then the people on the account&rsquo;s deals, then the owners of those deals, and stitching them together by hand. <strong>After:</strong> you ask for <code>Person</code> connected to the account, once, and the model has already stitched those four groups into one answer.</p>
+
+<p>That is the whole bet: keep the question the same while the tables underneath it change. The rest of this article tests whether the bet holds up on real data, and whether it actually helps an AI agent.</p>
+
+<p><img src="images/01_concept_overview.jpg" alt="Ask the concept, get the types" style="max-width:100%"></p>
+<p><em>You query the concept on top (Person); the concrete HubSpot types underneath (Contact, TeamMember) come along for free. (File: images/01_concept_overview.jpg)</em></p>
+
+<hr>
+
+<h2>2. The build: moving from demo to reality</h2>
+
+<p>I followed the exact same architectural pattern, layer by layer, but swapped out the pristine demo dataset for real HubSpot data.</p>
+
+<p><img src="images/02_layered_architecture.png" alt="The five-layer architecture" style="max-width:100%"></p>
+<p><em>The five layers, from the physical node/edge tables up to the semantic models and the agent. (File: images/02_layered_architecture.png)</em></p>
+
+<h3>Start with the source</h3>
+
+<p>First, a quick word on data privacy. Real HubSpot CRM data is highly confidential, so none of it is exposed here. I generated a synthetic dataset with fake names, companies, and numbers for this public write-up.</p>
+
+<p>I also didn&rsquo;t try to pull the entire CRM. I isolated a tight subset of core HubSpot tables: contacts, owners, companies, deals, and the explicit links connecting them. From there I wrote a few clean staging views to isolate just those essential building blocks.</p>
+
+<h3>Layer 1: everything becomes a node or an edge</h3>
+
+<p>The physical layer of an ontology is remarkably simple. It is just two tables.</p>
+
+1. Every <em>thing</em> (contact, owner, account, deal) is a node:
+
+<pre><code>CREATE TABLE kg_node (
+  node_id   STRING,
+  node_type STRING,
+  name      STRING,
+  props     VARIANT
+);</code></pre>
+
+2. Every <em>relationship</em> between things is an edge:
+
+<pre><code>CREATE TABLE kg_edge (
+  edge_id   STRING,
+  src_id    STRING,
+  dst_id    STRING,
+  edge_type STRING,
+  props     VARIANT
+);</code></pre>
+
+<p>Every contact, owner, account, and deal becomes one row in <code>kg_node</code>. Every relationship becomes a row in <code>kg_edge</code>: a contact <em>belongs to</em> an account, an owner <em>manages</em> it, a deal <em>concerns</em> it. The trick is the <code>VARIANT</code> column. It stores type-specific fields, which are the attributes that only that record type needs: a contact needs an email and a lifecycle stage, a deal needs an amount and a close date, an account needs a domain. Those live inside the <code>props</code> object instead of their own columns, so you can introduce an entirely new record type later without ever changing the base table schema.</p>
+
+<p>Concretely, a node row for a contact named Jane looks like:</p>
+
+<pre><code>node_id: 'C_101', node_type: 'CONTACT', name: 'Jane Doe',
+props: { email: 'jane@example.com', lifecycle_stage: 'customer' }</code></pre>
+
+<p>And the edge saying Jane belongs to account A_205 looks like:</p>
+
+<pre><code>edge_id: 'E_501', src_id: 'C_101', dst_id: 'A_205',
+edge_type: 'BELONGS_TO', props: {}</code></pre>
+
+<h3>Layer 2: the model, written as data</h3>
+
+<p>This is the moment the concept clicked for me. <strong>The ontology is not code; it is just rows in a few small tables.</strong></p>
+
+<ol>
+  <li>A table listing your classes &mdash; in code, <code>ont_class</code> (rows like <code>Person</code>, <code>Company</code>, <code>Opportunity</code>).</li>
+  <li>A table listing the valid relationships &mdash; in code, <code>ont_relation</code> (rows like <code>works_for</code>, <code>concerns</code>).</li>
+  <li>A mapping table defining which concrete views roll up into which abstract concepts &mdash; in code, <code>ont_class_map</code> (shown below).</li>
+</ol>
+
+<p>For example, stating that &ldquo;a Person is either a Contact or a TeamMember&rdquo; isn&rsquo;t a hardcoded SQL query. It&rsquo;s two insert statements:</p>
+
+<pre><code>-- "a Person is a Contact or a TeamMember"
+INSERT INTO ont_class_map (class_name, concrete_view, subtype_value) VALUES
+  ('Person', 'V_CONTACT',    'Contact'),
+  ('Person', 'V_TEAMMEMBER', 'TeamMember');</code></pre>
+
+<p>Here's the same idea as a picture. The bottom frame is the concrete layer, where Contact, Team Member, Account, and Deal live with their raw links. The top frame is the abstract layer, where the mapping table lets Company, Person, and Opportunity sit above them and inherit those links as one clean relationship.</p>
+
+<p><img src="images/05_architecture.png" alt="Abstract relationships over concrete links" style="max-width:100%"></p>
+<p><em>Figure 1: the concrete links in the data (belongs_to, manages, owns, involved_in, concerns) roll up into clean abstract relationships (works_for, participates_in, affiliated_with). (File: images/05_architecture.png)</em></p>
+
+<p>You need both layers because they answer different questions. Here's what that looks like on our HubSpot model:</p>
+<ul>
+  <li><strong>Concrete links,</strong> how HubSpot actually stores each relationship, one raw edge per type: <code>belongs_to</code> (contact to account), <code>manages</code> (owner to account), <code>involved_in</code> (contact to deal), <code>owns</code> (owner to deal), <code>concerns</code> (account to deal). A deal, for example, has an <code>owner_id</code> pointing at a HubSpot user, and a separate table linking it to contacts.</li>
+  <li><strong>Abstract relationships,</strong> what let you ask a question once regardless of type, without knowing or caring which concrete link answers it, like "who works for this account": <code>works_for</code> (Person &rarr; Company, unions belongs_to and manages), <code>participates_in</code> (Person &rarr; Opportunity, unions involved_in and owns), <code>affiliated_with</code> (Company &rarr; Opportunity, unions concerns).</li>
+</ul>
+
+<h3>Layer 3: generating the concept views</h3>
+
+<p>Here's what this layer needs to do: turn each abstract relationship into a real SQL view you can <code>SELECT</code> from directly, so "who works for this account" is one query instead of two, one for <code>belongs_to</code> (contact to account) and one for <code>manages</code> (owner to account), unioned by hand. You could hand-write that view, one <code>CREATE VIEW</code> per abstract relationship, and edit it every time a new contact type shows up. We didn't. A stored procedure reads the mapping rows from <code>ont_class_map</code> and writes the view's SQL instead. The <code>works_for</code> view, for example, comes out as a union of the underlying concrete links:</p>
+
+<pre><code>CREATE VIEW vw_ont_works_for AS
+SELECT contact_id    AS subject_id, 'Contact'    AS subject_class, account_id AS object_id, 'belongs_to' AS via_rel
+FROM v_belongs_to
+UNION ALL
+SELECT teammember_id, 'TeamMember', account_id, 'manages'
+FROM v_manages;</code></pre>
+
+<p>For this project we build seven of these generated views: <code>vw_ont_person</code>, <code>vw_ont_company</code>, <code>vw_ont_opportunity</code>, <code>vw_ont_works_for</code>, <code>vw_ont_participates_in</code>, <code>vw_ont_affiliated_with</code>, and <code>vw_ont_connected_to</code>. Together they form the abstract layer the rest of the stack (semantic models, the AI agent) queries.</p>
+
+<p>If you add a new team subtype six months from now, you don&rsquo;t touch this view. You insert a new mapping row, rerun the procedure, and the view updates itself. That&rsquo;s the whole trick, and it&rsquo;s what makes the next comparison so dramatic.</p>
+
+<hr>
+
+<h2>3. Before and after: the manual union vs the ontology query</h2>
+
+<p>Here&rsquo;s the question every revenue operations team asks: <em>who are all the people connected to this account?</em></p>
+
+<p>In standard HubSpot data, the answer hides across four different paths:</p>
+<ol>
+  <li>The people who belong to the account directly.</li>
+  <li>The owner who manages it.</li>
+  <li>The external contacts attached to deals associated with that account.</li>
+  <li>The internal owners of those deals.</li>
+</ol>
+
+<p>Four routes, stitched together by hand:</p>
+
+<pre><code>-- BEFORE: one branch per route, rewritten every time a new route appears
+SELECT contact_id AS person, 'contact' FROM v_belongs_to WHERE account_id = :acct
+UNION SELECT teammember_id, 'owner'   FROM v_manages     WHERE account_id = :acct
+UNION SELECT ii.contact_id, 'contact' FROM v_concerns c JOIN v_involved_in ii USING (deal_id) WHERE c.account_id = :acct
+UNION SELECT o.teammember_id, 'owner' FROM v_concerns c JOIN v_owns o         USING (deal_id) WHERE c.account_id = :acct;</code></pre>
+
+<blockquote><strong>The risk:</strong> miss a branch and SQL won&rsquo;t throw an error. You get a shorter list that still looks correct. The query runs fine; the answer is just wrong.</blockquote>
+
+<p>Now the same question, once the ontology has defined &ldquo;connected&rdquo; exactly once:</p>
+
+<pre><code>-- AFTER: the four routes are already fused into a single concept
+SELECT subject_id, subject_class, via_rel
+FROM vw_ont_connected_to
+WHERE object_id = :acct;</code></pre>
+
+<p>Run both against our synthetic account (ACCOUNT:48) and you get the same 18 people. The difference isn&rsquo;t the output today. It&rsquo;s that the second query keeps working as the data model grows, without you opening the code again.</p>
+
+<p><img src="images/03_before.png" alt="BEFORE: four-branch UNION query and its result rows" style="max-width:100%"></p>
+<p><img src="images/04_after.png" alt="AFTER: one ontology query and its result rows" style="max-width:100%"></p>
+<p><em>Figure 2: same answer, same people. One query needs eternal maintenance; the other is written once and forgotten. (Files: images/03_before.png, images/04_after.png)</em></p>
+
+<hr>
+
+<h2>4. Does this actually help an AI agent?</h2>
+
+<p>Most people don&rsquo;t write their own SQL anymore. They ask an AI agent to write it for them. Everything an agent gets right or wrong traces back to its semantic layer, the thing Cortex Analyst reads to turn a question into SQL. So here&rsquo;s the question that actually matters for this project: does handing an agent the ontology as its semantic layer, instead of raw tables, change what it gets right? For simplicity, I tested both agents on one question: who&rsquo;s connected to Example Corp, the hero account in the synthetic dataset. That&rsquo;s why the ontology side exposes only one relation, <code>connected_to</code>, not the whole ontology.</p>
+
+<ul>
+  <li><strong>CRM_EVAL_ONTOLOGY_AGENT</strong>: a Snowflake Cortex Analyst agent on top of the ontology layer. It queries <code>CRM_ONTOLOGY_SV</code>, a semantic view built on the abstract <code>Person</code> / <code>Company</code> / <code>Opportunity</code> concepts and the pre-fused <code>connected_to</code> relation.</li>
+  <li><strong>CRM_EVAL_BASELINE_AGENT</strong>: a second agent over a traditional semantic layer. It queries <code>CRM_BASELINE_SV</code>, built on the standard, type-specific <code>Contact</code>, <code>TeamMember</code>, <code>Account</code>, and <code>Deal</code> tables, with every join explicitly defined.</li>
+</ul>
+
+<p>Here&rsquo;s what each agent actually said, side by side:</p>
+
+<p><img src="images/11_agent_answers_comparison.png" alt="Baseline agent's answer (30 or 31 people, depending on the run) vs ontology agent's answer (64 people, every run)" style="max-width:100%"></p>
+<p><em>Figure 3: same question, same data. The concept layer captures everyone, every time; the typed layer can't even agree with itself on how much.</em></p>
+
+<p>The entire difference lives in the two semantic views. Here&rsquo;s the baseline: it declares the four raw relationships and leaves the agent to realize that &ldquo;connected&rdquo; spans all of them.</p>
+
+<pre><code>-- BASELINE: typed entities + every raw relationship.
+-- "connected" is not a concept here; the agent must find all four routes itself.
+CREATE SEMANTIC VIEW crm_baseline_sv
+  TABLES (contact, teammember, account, deal,
+          belongs_to, manages, involved_in, owns, concerns)
+  RELATIONSHIPS (
+    belongs_to  (contact_id)    REFERENCES contact,
+    belongs_to  (account_id)    REFERENCES account,
+    manages     (teammember_id) REFERENCES teammember,
+    manages     (account_id)    REFERENCES account,
+    involved_in (contact_id)    REFERENCES contact,
+    involved_in (deal_id)       REFERENCES deal,
+    owns        (teammember_id) REFERENCES teammember,
+    owns        (deal_id)       REFERENCES deal,
+    concerns    (account_id)    REFERENCES account,
+    concerns    (deal_id)       REFERENCES deal)
+  -- + dimensions / metrics ...;</code></pre>
+
+<p>And here&rsquo;s the ontology: it declares one relationship, <code>connected_to</code>, with the four routes already fused:</p>
+
+<pre><code>-- ONTOLOGY: abstract concepts + ONE pre-unified relationship.
+-- connected_to already fuses the four routes, so the agent just reads it.
+CREATE SEMANTIC VIEW crm_ontology_sv
+  TABLES (person, company, opportunity,
+          connected_to,   -- everyone connected to an account, all 4 routes fused
+          account)
+  RELATIONSHIPS (
+    connected_to (subject_id) REFERENCES person,
+    connected_to (object_id)  REFERENCES account)
+  -- + dimensions / metrics ...;</code></pre>
+
+<p>To be precise about what this actually isolates: the variable here is whether the join gets pre-fused into a named concept before the agent ever sees it, not &ldquo;ontology&rdquo; as some abstract whole. You could get much of this same reliability by adding one pre-joined view to a plain semantic layer, no classes, no metadata-driven codegen, just a view that already unions the four routes. Cortex Analyst also ships a documented answer to this exact ambiguity, verified queries, where you hand-approve a golden SQL pattern for a question. The ontology&rsquo;s real advantage isn&rsquo;t that the fusing itself is magic, it&rsquo;s that deciding what to fuse and why falls out of the model instead of being a one-off view someone has to remember to add.</p>
+
+<p>Here&rsquo;s what happened when I ran the question against both agents.</p>
+
+<p><code>CRM_EVAL_BASELINE_AGENT</code> had to work out on its own that &ldquo;connected to Example Corp&rdquo; meant checking four separate routes: <code>belongs_to</code>, <code>manages</code>, <code>involved_in</code> through a deal, and <code>owns</code> through a deal. It never got there. Here&rsquo;s the generated SQL, a partial union it improvised on its own:</p>
+
+<pre><code>WITH __belongs_to AS (SELECT account_id, contact_id FROM ONTOLOGY_DB.CRM_KG_SYNTH.V_BELONGS_TO),
+     __contact    AS (SELECT contact_id, full_name, lifecycle_stage FROM ONTOLOGY_DB.CRM_KG_SYNTH.V_CONTACT),
+     __account    AS (SELECT account_id, company_name FROM ONTOLOGY_DB.CRM_KG_SYNTH.V_ACCOUNT),
+     __manages    AS (SELECT account_id, teammember_id FROM ONTOLOGY_DB.CRM_KG_SYNTH.V_MANAGES),
+     __teammember AS (SELECT full_name, teammember_id FROM ONTOLOGY_DB.CRM_KG_SYNTH.V_TEAMMEMBER)
+-- route 1 of 4: belongs_to
+SELECT c.full_name, c.lifecycle_stage, 'Contact' AS role
+FROM __belongs_to AS bt
+JOIN __contact AS c ON bt.contact_id = c.contact_id
+JOIN __account AS a ON bt.account_id = a.account_id
+WHERE a.company_name ILIKE 'Example Corp'
+UNION ALL
+-- route 2 of 4: manages. involved_in and owns never got checked.
+SELECT tm.full_name, NULL AS lifecycle_stage, 'Team Member (Manager)' AS role
+FROM __manages AS mg
+JOIN __teammember AS tm ON mg.teammember_id = tm.teammember_id
+JOIN __account AS a ON mg.account_id = a.account_id
+WHERE a.company_name ILIKE 'Example Corp'
+ORDER BY 3, 1 /* Generated by Cortex */;</code></pre>
+
+<p><code>CRM_EVAL_ONTOLOGY_AGENT</code> never had to work that out. It just read <code>connected_to</code>, a single relation where those same four routes were already fused. Every run returned the same 64, because there was nothing left for it to miss or to get inconsistent about. Here&rsquo;s its generated SQL, one plain read of the fused relation:</p>
+
+<pre><code>-- all 4 routes already fused into one relation
+WITH __connected_to AS (SELECT object_id, subject_id, via_rel FROM ONTOLOGY_DB.CRM_KG_SYNTH.VW_ONT_CONNECTED_TO),
+     __account     AS (SELECT account_id, company_name FROM ONTOLOGY_DB.CRM_KG_SYNTH.V_ACCOUNT),
+     __person      AS (SELECT id, subtype FROM ONTOLOGY_DB.CRM_KG_SYNTH.VW_ONT_PERSON)
+SELECT p.id AS person_id, p.subtype AS person_type,
+  LISTAGG(DISTINCT ct.via_rel, ', ') WITHIN GROUP (ORDER BY ct.via_rel) AS connection_types
+FROM __connected_to AS ct
+JOIN __account AS a ON ct.object_id = a.account_id
+JOIN __person AS p ON ct.subject_id = p.id
+WHERE a.company_name ILIKE '%Example Corp%'
+GROUP BY p.id, p.subtype
+ORDER BY p.subtype, p.id /* Generated by Cortex */;</code></pre>
+<p>It also cost more to get there. The baseline agent's own trace log shows four separate internal passes, 15.7s, 18.7s, 17.6s, and 18.9s, about 71 seconds total, before it settled on that partial 31-person answer. The ontology agent needed exactly one pass, 22.9 seconds, to return all 64.</p>
+
+<p><img src="images/10_agent_traces_comparison.png" alt="Baseline agent's trace log (4 passes, ~71s) vs ontology agent's trace log (1 pass, 22.9s)" style="max-width:100%"></p>
+<p><em>Figure 4: same question, same data. The baseline burns four passes and still lands short; the ontology agent gets the full answer in one.</em></p>
+
+<p>Then I tried to make the typed agent win, asking the same question three ways. &ldquo;Who&rsquo;s connected,&rdquo; run twice, landed on 30 once and 31 once, the same nondeterminism as before. &ldquo;Everyone associated,&rdquo; run once, also landed on 31. Only the third phrasing, run once, &ldquo;show every person, in any role,&rdquo; which spells out that &ldquo;connected&rdquo; spans several roles, forced the full 64. Rewording alone didn&rsquo;t help, only spelling out every role did, and I had to already know the answer&rsquo;s shape to write that phrasing in the first place. I didn&rsquo;t retest the ontology agent across all three phrasings, there was no need: it reads the same <code>connected_to</code> relation regardless of wording, and the two runs I did try both came back with the full 64.</p>
+
+<p>To keep it objective, I scored the old-fashioned way: re-ran the exact SQL each agent generated and compared the row counts against a hand-verified answer key. No using an LLM to grade an LLM. On every run recorded above, the ontology agent matched the ground truth; the typed agent matched it only on the one phrasing that already spelled out the answer. (This is a small, illustrative test on synthetic data, a handful of runs, not an industry benchmark.)</p>
+
+<hr>
+
+<h2>5. Final thoughts</h2>
+
+<p>Does an ontology actually help an AI agent, or does a plain semantic layer do just as well? The reference series never answered that. Now I can. Business teams ask the same questions for years while the models beneath them keep shifting. With a plain semantic layer, the agent has to close that distance itself, one join at a time. An ontology does it for the agent: the question stays fixed while the model underneath is free to change.</p>
+
+<p>I went in expecting the ontology layer to make queries cleaner. What I didn&rsquo;t expect was that it would make an LLM agent more reliable.</p>
+
+<ul>
+  <li>Faster: 23 seconds in one pass, versus 71 seconds and four retries for the typed-table agent, on the exact same question against the exact same data.</li>
+  <li>Reliable: the ontology agent gave the same right answer every run, no matter how I phrased the question. The typed-table agent&rsquo;s answer depended on the phrasing, and even shifted between runs of the identical question.</li>
+  <li>Not free: none of this works unless you actually understand your domain well enough to name the concepts up front. <code>connected_to</code> isn&rsquo;t obvious. Someone has to decide what &ldquo;connected&rdquo; really means before an agent can read it off a single relation.</li>
+</ul>
+
+<p>The join logic is a bad place to make an agent improvise. Give it one honest name for the thing it&rsquo;s looking for, and it stops guessing.</p>
+
+<p>If you&rsquo;re going to try this, don&rsquo;t start by mapping your schema. Start by finding the one question your team already answers with a UNION nobody likes touching, and ask what you&rsquo;d have to call the thing on the other side of that UNION if it were one honest concept. <code>connected_to</code> only worked here because that name was the answer to a real question, not a label I picked first and then went looking for. Once you have that name, test it the way I did: agent in the loop, same question asked three different ways, checking whether the count comes back right every time. If it doesn&rsquo;t, the model isn&rsquo;t the problem.</p>
+
+<p><strong>Credit:</strong> to Tianxia Jia for the design pattern in the <a href="https://medium.com/snowflake/ontology-on-snowflake-part-1-overview-and-data-model-9e8eeaac7363">Ontology on Snowflake</a> series, and for open-sourcing the blueprints in the <a href="https://github.com/Snowflake-Labs/ontology-on-snowflake">Snowflake Labs repository</a>.</p>
+
+<p>If you&rsquo;ve hit this same wall, or rewritten the same quarterly dashboard query for the fourth time this year, I&rsquo;d love to hear how you solved it in the comments. Feel free to connect with me on <a href="https://www.linkedin.com/in/davidabdelmalek/">LinkedIn</a> too.</p>
+
+<p><strong>About the Author:</strong> David Abdelmalek is a data engineer at INFORM Datalab, working on ontology and graph-based data models on Snowflake.</p>
+
+</body>
+</html>

@@ -1,0 +1,89 @@
+name: crm_governance
+description: >
+  CRM ontology metadata & governance semantic model. Introspect the model itself:
+  what classes and relations exist, the abstract->concrete maps, properties, and
+  inference rules. Use for "what does the ontology contain" / governance questions,
+  NOT for business data (use crm_ontology or crm_knowledge_graph for that).
+
+tables:
+  - name: ONT_CLASS
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: ONT_CLASS}
+    description: Class definitions + hierarchy.
+    dimensions:
+      - {name: CLASS_NAME, expr: CLASS_NAME, data_type: STRING, synonyms: [class, concept, type]}
+      - {name: PARENT_CLASS_NAME, expr: PARENT_CLASS_NAME, data_type: STRING, synonyms: [parent, supertype]}
+      - {name: IS_ABSTRACT, expr: IS_ABSTRACT, data_type: BOOLEAN, synonyms: [abstract, umbrella]}
+      - {name: TYPE_CLASS, expr: TYPE_CLASS, data_type: STRING}
+      - {name: DESCRIPTION, expr: DESCRIPTION, data_type: STRING}
+    primary_key: {columns: [CLASS_NAME]}
+
+  - name: ONT_RELATION_DEF
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: ONT_RELATION_DEF}
+    description: Relation definitions with cardinality + inverse.
+    dimensions:
+      - {name: REL_NAME, expr: REL_NAME, data_type: STRING, synonyms: [relation, relationship]}
+      - {name: DOMAIN_CLASS, expr: DOMAIN_CLASS, data_type: STRING, synonyms: [source_class, from]}
+      - {name: RANGE_CLASS, expr: RANGE_CLASS, data_type: STRING, synonyms: [target_class, to]}
+      - {name: CARDINALITY, expr: CARDINALITY, data_type: STRING}
+      - {name: INVERSE_REL_NAME, expr: INVERSE_REL_NAME, data_type: STRING, synonyms: [inverse]}
+    primary_key: {columns: [REL_NAME]}
+
+  - name: ONT_PROPERTY
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: ONT_PROPERTY}
+    description: Properties per class.
+    dimensions:
+      - {name: CLASS_NAME, expr: CLASS_NAME, data_type: STRING, synonyms: [class]}
+      - {name: PROP_NAME, expr: PROP_NAME, data_type: STRING, synonyms: [property, field, attribute]}
+      - {name: DATA_TYPE, expr: DATA_TYPE, data_type: STRING}
+      - {name: IS_REQUIRED, expr: IS_REQUIRED, data_type: BOOLEAN}
+
+  - name: ONT_CLASS_MAP
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: ONT_CLASS_MAP}
+    description: Abstract class -> concrete view recipe.
+    dimensions:
+      - {name: CLASS_NAME, expr: CLASS_NAME, data_type: STRING, synonyms: [class]}
+      - {name: CONCRETE_VIEW, expr: CONCRETE_VIEW, data_type: STRING, synonyms: [view, source_view]}
+      - {name: SUBTYPE_VALUE, expr: SUBTYPE_VALUE, data_type: STRING, synonyms: [subtype]}
+
+  - name: ONT_REL_MAP
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: ONT_REL_MAP}
+    description: Abstract relation -> concrete view recipe.
+    dimensions:
+      - {name: REL_NAME, expr: REL_NAME, data_type: STRING, synonyms: [relation]}
+      - {name: CONCRETE_VIEW, expr: CONCRETE_VIEW, data_type: STRING, synonyms: [view]}
+      - {name: VIA_REL_VALUE, expr: VIA_REL_VALUE, data_type: STRING, synonyms: [via, concrete_relation]}
+
+  - name: ONT_RULE
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: ONT_RULE}
+    description: Inference rules.
+    dimensions:
+      - {name: RULE_ID, expr: RULE_ID, data_type: STRING}
+      - {name: RULE_KIND, expr: RULE_KIND, data_type: STRING, synonyms: [kind, type]}
+      - {name: TARGET_REL, expr: TARGET_REL, data_type: STRING, synonyms: [produces]}
+      - {name: INVERSE_OF, expr: INVERSE_OF, data_type: STRING, synonyms: [source_relation]}
+      - {name: IS_ENABLED, expr: IS_ENABLED, data_type: BOOLEAN}
+    primary_key: {columns: [RULE_ID]}
+
+metrics:
+  - {name: class_count, expr: COUNT(DISTINCT CLASS_NAME), data_type: NUMBER, synonyms: [number_of_classes]}
+  - {name: relation_count, expr: COUNT(DISTINCT REL_NAME), data_type: NUMBER, synonyms: [number_of_relations]}
+
+verified_queries:
+  - name: abstract_classes
+    question: Which classes are abstract and what are their subtypes?
+    sql: |
+      SELECT c.CLASS_NAME, m.SUBTYPE_VALUE, m.CONCRETE_VIEW
+      FROM ONTOLOGY_DB.CRM_KG.ONT_CLASS c
+      JOIN ONTOLOGY_DB.CRM_KG.ONT_CLASS_MAP m ON m.CLASS_NAME = c.CLASS_NAME
+      WHERE c.IS_ABSTRACT = TRUE ORDER BY c.CLASS_NAME;
+  - name: relations_overview
+    question: List all relations with their domain, range and inverse.
+    sql: |
+      SELECT REL_NAME, DOMAIN_CLASS, RANGE_CLASS, CARDINALITY, INVERSE_REL_NAME
+      FROM ONTOLOGY_DB.CRM_KG.ONT_RELATION_DEF ORDER BY REL_NAME;
+
+custom_instructions: >
+  This model describes the ontology structure, not business data. Use ONT_CLASS
+  for the class hierarchy, ONT_RELATION_DEF for relations, ONT_CLASS_MAP /
+  ONT_REL_MAP for how abstract concepts map to concrete views, ONT_RULE for
+  inference. For actual people/companies/deals use the other two models.

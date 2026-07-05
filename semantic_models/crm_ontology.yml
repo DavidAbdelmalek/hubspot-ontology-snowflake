@@ -1,0 +1,363 @@
+name: crm_ontology
+description: >
+  CRM ontology semantic model. Abstract classes (Person, Company, Opportunity)
+  and abstract relations (works_for, participates_in, affiliated_with) that unify
+  the concrete HubSpot entity views via metadata-driven generated views. Ask
+  business questions about people/companies/deals without naming concrete types.
+  Port of Snowflake-Labs/ontology-on-snowflake.
+
+tables:
+  # ---------------- ABSTRACT CLASSES ----------------
+  - name: ONT_PERSON
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: VW_ONT_PERSON}
+    description: "Abstract Person = Contact UNION TeamMember (generated from metadata)."
+    dimensions:
+      - name: ID
+        expr: ID
+        data_type: STRING
+        description: Person identifier (unified)
+        synonyms: [person_id, entity_id, node_id]
+      - name: SUBTYPE
+        expr: SUBTYPE
+        data_type: STRING
+        sample_values: [Contact, TeamMember]
+        description: Concrete kind of person
+        synonyms: [person_type, category, concrete_class]
+      - name: SRC_VIEW
+        expr: SRC_VIEW
+        data_type: STRING
+        sample_values: [V_CONTACT, V_TEAMMEMBER]
+        description: Source view this person came from
+        synonyms: [source, origin_view]
+    primary_key: {columns: [ID]}
+
+  - name: ONT_COMPANY
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: VW_ONT_COMPANY}
+    description: "Abstract Company = Account (generated from metadata)."
+    dimensions:
+      - name: ID
+        expr: ID
+        data_type: STRING
+        description: Company identifier
+        synonyms: [company_id, account_id, entity_id]
+      - name: SUBTYPE
+        expr: SUBTYPE
+        data_type: STRING
+        sample_values: [Account]
+        description: Concrete kind of company
+        synonyms: [company_type, category]
+      - name: SRC_VIEW
+        expr: SRC_VIEW
+        data_type: STRING
+        sample_values: [V_ACCOUNT]
+        synonyms: [source, origin_view]
+    primary_key: {columns: [ID]}
+
+  - name: ONT_OPPORTUNITY
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: VW_ONT_OPPORTUNITY}
+    description: "Abstract Opportunity = Deal (generated from metadata)."
+    dimensions:
+      - name: ID
+        expr: ID
+        data_type: STRING
+        description: Opportunity identifier
+        synonyms: [opportunity_id, deal_id, entity_id]
+      - name: SUBTYPE
+        expr: SUBTYPE
+        data_type: STRING
+        sample_values: [Deal]
+        synonyms: [opportunity_type, category]
+      - name: SRC_VIEW
+        expr: SRC_VIEW
+        data_type: STRING
+        sample_values: [V_DEAL]
+        synonyms: [source, origin_view]
+    primary_key: {columns: [ID]}
+
+  # ---------------- ABSTRACT RELATIONS ----------------
+  - name: ONT_WORKS_FOR
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: VW_ONT_WORKS_FOR}
+    description: "Person works_for Company = belongs_to (Contact->Account) UNION manages (TeamMember->Account). Powers 'who is connected to this account'."
+    dimensions:
+      - name: SUBJECT_ID
+        expr: SUBJECT_ID
+        data_type: STRING
+        description: The person
+        synonyms: [person_id, subject]
+      - name: SUBJECT_CLASS
+        expr: SUBJECT_CLASS
+        data_type: STRING
+        sample_values: [Contact, TeamMember]
+        synonyms: [person_type]
+      - name: OBJECT_ID
+        expr: OBJECT_ID
+        data_type: STRING
+        description: The company/account
+        synonyms: [account_id, company_id, object]
+      - name: OBJECT_CLASS
+        expr: OBJECT_CLASS
+        data_type: STRING
+        sample_values: [Account]
+      - name: VIA_REL
+        expr: VIA_REL
+        data_type: STRING
+        sample_values: [belongs_to, manages]
+        description: Which concrete relation this came from
+        synonyms: [relation, edge_type]
+
+  - name: ONT_PARTICIPATES_IN
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: VW_ONT_PARTICIPATES_IN}
+    description: "Person participates_in Opportunity = involved_in (Contact->Deal) UNION owns (TeamMember->Deal)."
+    dimensions:
+      - name: SUBJECT_ID
+        expr: SUBJECT_ID
+        data_type: STRING
+        synonyms: [person_id, subject]
+      - name: SUBJECT_CLASS
+        expr: SUBJECT_CLASS
+        data_type: STRING
+        sample_values: [Contact, TeamMember]
+      - name: OBJECT_ID
+        expr: OBJECT_ID
+        data_type: STRING
+        synonyms: [deal_id, opportunity_id, object]
+      - name: OBJECT_CLASS
+        expr: OBJECT_CLASS
+        data_type: STRING
+        sample_values: [Deal]
+      - name: VIA_REL
+        expr: VIA_REL
+        data_type: STRING
+        sample_values: [involved_in, owns]
+
+  - name: ONT_AFFILIATED_WITH
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: VW_ONT_AFFILIATED_WITH}
+    description: "Company affiliated_with Opportunity = concerns (Account->Deal)."
+    dimensions:
+      - name: SUBJECT_ID
+        expr: SUBJECT_ID
+        data_type: STRING
+        synonyms: [account_id, company_id, subject]
+      - name: SUBJECT_CLASS
+        expr: SUBJECT_CLASS
+        data_type: STRING
+        sample_values: [Account]
+      - name: OBJECT_ID
+        expr: OBJECT_ID
+        data_type: STRING
+        synonyms: [deal_id, opportunity_id, object]
+      - name: OBJECT_CLASS
+        expr: OBJECT_CLASS
+        data_type: STRING
+        sample_values: [Deal]
+      - name: VIA_REL
+        expr: VIA_REL
+        data_type: STRING
+        sample_values: [concerns]
+
+  # ---------------- CONCRETE ENRICHMENT (names/attributes) ----------------
+  - name: V_CONTACT
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_CONTACT}
+    description: "Concrete Contact attributes (join from ONT_PERSON by ID)."
+    dimensions:
+      - name: CONTACT_ID
+        expr: CONTACT_ID
+        data_type: STRING
+        synonyms: [id, node_id]
+      - name: FULL_NAME
+        expr: FULL_NAME
+        data_type: STRING
+        synonyms: [name, contact_name, person_name]
+      - name: EMAIL
+        expr: EMAIL
+        data_type: STRING
+      - name: LIFECYCLE_STAGE
+        expr: LIFECYCLE_STAGE
+        data_type: STRING
+        synonyms: [stage, lifecycle]
+      - name: LEAD_SOURCE
+        expr: LEAD_SOURCE
+        data_type: STRING
+        synonyms: [source, acquisition_source]
+      - name: JOB_TITLE
+        expr: JOB_TITLE
+        data_type: STRING
+        synonyms: [title, role]
+    primary_key: {columns: [CONTACT_ID]}
+
+  - name: V_TEAMMEMBER
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_TEAMMEMBER}
+    description: "Concrete TeamMember (owner) attributes (join from ONT_PERSON by ID)."
+    dimensions:
+      - name: TEAMMEMBER_ID
+        expr: TEAMMEMBER_ID
+        data_type: STRING
+        synonyms: [id, owner_id, node_id]
+      - name: FULL_NAME
+        expr: FULL_NAME
+        data_type: STRING
+        synonyms: [name, owner_name, rep_name]
+      - name: EMAIL
+        expr: EMAIL
+        data_type: STRING
+    primary_key: {columns: [TEAMMEMBER_ID]}
+
+  - name: V_ACCOUNT
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_ACCOUNT}
+    description: "Concrete Account attributes (join from ONT_COMPANY by ID)."
+    dimensions:
+      - name: ACCOUNT_ID
+        expr: ACCOUNT_ID
+        data_type: STRING
+        synonyms: [id, company_id, node_id]
+      - name: COMPANY_NAME
+        expr: COMPANY_NAME
+        data_type: STRING
+        synonyms: [name, account_name]
+      - name: INDUSTRY
+        expr: INDUSTRY
+        data_type: STRING
+      - name: REGION
+        expr: REGION
+        data_type: STRING
+        synonyms: [country]
+      - name: TIER
+        expr: TIER
+        data_type: STRING
+        synonyms: [segment]
+    facts:
+      - name: ARR
+        expr: ARR
+        data_type: NUMBER
+        synonyms: [annual_revenue, revenue]
+    primary_key: {columns: [ACCOUNT_ID]}
+
+  - name: V_DEAL
+    base_table: {database: ONTOLOGY_DB, schema: CRM_KG, table: V_DEAL}
+    description: "Concrete Deal attributes (join from ONT_OPPORTUNITY by ID)."
+    dimensions:
+      - name: DEAL_ID
+        expr: DEAL_ID
+        data_type: STRING
+        synonyms: [id, node_id]
+      - name: DEAL_NAME
+        expr: DEAL_NAME
+        data_type: STRING
+        synonyms: [name]
+      - name: STAGE_ID
+        expr: STAGE_ID
+        data_type: STRING
+        synonyms: [stage, pipeline_stage]
+      - name: IS_CLOSED
+        expr: IS_CLOSED
+        data_type: BOOLEAN
+    facts:
+      - name: AMOUNT
+        expr: AMOUNT
+        data_type: NUMBER
+        synonyms: [deal_value, value]
+    primary_key: {columns: [DEAL_ID]}
+
+relationships:
+  # abstract relation -> abstract class endpoints
+  - name: works_for_person
+    left_table: ONT_WORKS_FOR
+    right_table: ONT_PERSON
+    relationship_columns: [{left_column: SUBJECT_ID, right_column: ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: works_for_company
+    left_table: ONT_WORKS_FOR
+    right_table: ONT_COMPANY
+    relationship_columns: [{left_column: OBJECT_ID, right_column: ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: participates_in_person
+    left_table: ONT_PARTICIPATES_IN
+    right_table: ONT_PERSON
+    relationship_columns: [{left_column: SUBJECT_ID, right_column: ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: participates_in_opportunity
+    left_table: ONT_PARTICIPATES_IN
+    right_table: ONT_OPPORTUNITY
+    relationship_columns: [{left_column: OBJECT_ID, right_column: ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: affiliated_with_company
+    left_table: ONT_AFFILIATED_WITH
+    right_table: ONT_COMPANY
+    relationship_columns: [{left_column: SUBJECT_ID, right_column: ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  - name: affiliated_with_opportunity
+    left_table: ONT_AFFILIATED_WITH
+    right_table: ONT_OPPORTUNITY
+    relationship_columns: [{left_column: OBJECT_ID, right_column: ID}]
+    join_type: left_outer
+    relationship_type: many_to_one
+  # abstract class -> concrete view (attribute enrichment)
+  - name: person_to_contact
+    left_table: ONT_PERSON
+    right_table: V_CONTACT
+    relationship_columns: [{left_column: ID, right_column: CONTACT_ID}]
+    join_type: left_outer
+    relationship_type: one_to_one
+  - name: person_to_teammember
+    left_table: ONT_PERSON
+    right_table: V_TEAMMEMBER
+    relationship_columns: [{left_column: ID, right_column: TEAMMEMBER_ID}]
+    join_type: left_outer
+    relationship_type: one_to_one
+  - name: company_to_account
+    left_table: ONT_COMPANY
+    right_table: V_ACCOUNT
+    relationship_columns: [{left_column: ID, right_column: ACCOUNT_ID}]
+    join_type: left_outer
+    relationship_type: one_to_one
+  - name: opportunity_to_deal
+    left_table: ONT_OPPORTUNITY
+    right_table: V_DEAL
+    relationship_columns: [{left_column: ID, right_column: DEAL_ID}]
+    join_type: left_outer
+    relationship_type: one_to_one
+
+metrics:
+  - name: person_count
+    expr: COUNT(DISTINCT ID)
+    data_type: NUMBER
+    description: Count of people across subtypes
+    synonyms: [number_of_people, headcount]
+  - name: connection_count
+    expr: COUNT(*)
+    data_type: NUMBER
+    description: Count of relationship rows
+    synonyms: [number_of_connections, edges]
+
+verified_queries:
+  - name: people_connected_to_account
+    question: Who are all the people connected to a given account?
+    sql: |
+      SELECT w.SUBJECT_CLASS, w.VIA_REL, p.ID, c.FULL_NAME AS contact_name, t.FULL_NAME AS owner_name
+      FROM ONTOLOGY_DB.CRM_KG.VW_ONT_WORKS_FOR w
+      JOIN ONTOLOGY_DB.CRM_KG.VW_ONT_PERSON p ON p.ID = w.SUBJECT_ID
+      LEFT JOIN ONTOLOGY_DB.CRM_KG.V_CONTACT c ON c.CONTACT_ID = p.ID
+      LEFT JOIN ONTOLOGY_DB.CRM_KG.V_TEAMMEMBER t ON t.TEAMMEMBER_ID = p.ID
+      WHERE w.OBJECT_ID = 'ACCOUNT:0';
+  - name: people_per_account
+    question: Which accounts have the most people connected?
+    sql: |
+      SELECT OBJECT_ID, COUNT(*) AS people
+      FROM ONTOLOGY_DB.CRM_KG.VW_ONT_WORKS_FOR
+      GROUP BY OBJECT_ID ORDER BY people DESC LIMIT 10;
+
+custom_instructions: >
+  Abstract views (ONT_*) are STRUCTURAL: they carry ID / SUBTYPE / SRC_VIEW for
+  classes and SUBJECT_ID / OBJECT_ID / VIA_REL for relations. To get names or
+  attributes, join the abstract view to the concrete view by ID
+  (ONT_PERSON.ID = V_CONTACT.CONTACT_ID or = V_TEAMMEMBER.TEAMMEMBER_ID;
+  ONT_COMPANY.ID = V_ACCOUNT.ACCOUNT_ID; ONT_OPPORTUNITY.ID = V_DEAL.DEAL_ID).
+  "People connected to an account" = ONT_WORKS_FOR filtered by OBJECT_ID. Use
+  SUBJECT_CLASS to tell Contacts from TeamMembers, VIA_REL for the path. Never
+  assume a concrete type in the question; query the abstract view so new subtypes
+  are included automatically.

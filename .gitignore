@@ -1,0 +1,23 @@
+# Secrets / credentials — NEVER commit
+.env
+.mcp.json
+.cursor/mcp.json
+*.p8
+*.pem
+*_key*
+
+# Local machine / editor config — not for the shared repo
+.claude/settings.local.json
+.cursor/
+
+# Reference repo (cloned for study, not ours to ship)
+reference_repo/
+
+# Real / confidential data — synthetic only ships in this repo
+data/private/
+*.private.*
+real_*
+
+# OS / editor
+.DS_Store
+Thumbs.db

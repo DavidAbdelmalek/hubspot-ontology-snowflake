@@ -1,0 +1,32 @@
+{
+  "name": "CRM_ONTOLOGY_AGENT",
+  "database_name": "SNOWFLAKE_INTELLIGENCE",
+  "schema_name": "AGENTS",
+  "owner": "ACCOUNTADMIN",
+  "comment": "Answers CRM questions over the ontology, concrete graph, and governance semantic views",
+  "profile": {"display_name": "CRM Ontology Agent"},
+  "agent_spec": {
+    "models": {"orchestration": "auto"},
+    "instructions": {
+      "response": "Give concise, data-driven answers. Prefer the ontology model for cross-type questions about people/companies/deals. Use tables for multi-row results. Never fabricate data.",
+      "orchestration": "You are a CRM knowledge-graph analyst. Choose the tool by question type: query_crm_ontology for cross-type questions about people/companies/deals (all people connected to an account, works_for, participates_in; abstract Person = Contact + TeamMember); query_crm_knowledge_graph for type-specific analytics (deals per owner, ARR by industry); query_crm_governance for questions about the model itself. Prefer the ontology model so new subtypes are included automatically.",
+      "sample_questions": [
+        {"question": "Who are all the people connected to a given account?"},
+        {"question": "How many deals does each owner have?"},
+        {"question": "What is total ARR by industry?"},
+        {"question": "Which classes are abstract and what are their subtypes?"}
+      ]
+    },
+    "tools": [
+      {"tool_spec": {"type": "cortex_analyst_text_to_sql", "name": "query_crm_ontology", "description": "Cross-type CRM questions via the abstract ontology (Person/Company/Opportunity + works_for/participates_in/affiliated_with). Use for 'all people connected to an account'."}},
+      {"tool_spec": {"type": "cortex_analyst_text_to_sql", "name": "query_crm_knowledge_graph", "description": "Type-specific CRM analytics over concrete Contact/TeamMember/Account/Deal views (deals per owner, ARR by industry)."}},
+      {"tool_spec": {"type": "cortex_analyst_text_to_sql", "name": "query_crm_governance", "description": "Introspect the ontology model itself: classes, relations, abstract->concrete maps, inference rules."}}
+    ],
+    "tool_resources": {
+      "query_crm_ontology": {"semantic_view": "ONTOLOGY_DB.CRM_KG.CRM_ONTOLOGY_SV", "execution_environment": {"type": "warehouse", "warehouse": "DBT", "query_timeout": 299}},
+      "query_crm_knowledge_graph": {"semantic_view": "ONTOLOGY_DB.CRM_KG.CRM_KNOWLEDGE_GRAPH_SV", "execution_environment": {"type": "warehouse", "warehouse": "DBT", "query_timeout": 299}},
+      "query_crm_governance": {"semantic_view": "ONTOLOGY_DB.CRM_KG.CRM_GOVERNANCE_SV", "execution_environment": {"type": "warehouse", "warehouse": "DBT", "query_timeout": 299}}
+    }
+  },
+  "deploy_note": "Created via CREATE AGENT DDL in sql (semantic_view tool_resources). The reference repo used staged YAML semantic_model_file + graph UDFs; we use native SEMANTIC VIEW objects and omit the SPCS graph UDFs (out of scope)."
+}
