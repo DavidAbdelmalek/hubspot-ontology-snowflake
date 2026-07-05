@@ -13,6 +13,9 @@
 # Reference repo (cloned for study, not ours to ship)
 reference_repo/
 
+# Screenshots / images — not pushed
+images/
+
 # Real / confidential data — synthetic only ships in this repo
 data/private/
 *.private.*
