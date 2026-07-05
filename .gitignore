@@ -13,8 +13,8 @@
 # Reference repo (cloned for study, not ours to ship)
 reference_repo/
 
-# Screenshots / images — not pushed
-images/
+# Writing/article drafts + screenshots — private, not pushed
+docs/
 
 # Real / confidential data — synthetic only ships in this repo
 data/private/
